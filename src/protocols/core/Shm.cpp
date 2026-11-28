@@ -31,11 +31,12 @@ using namespace Hyprutils::OS;
 // the client's memory and the compositor copies nothing. Such a buffer is asynchronous like a dmabuf: the surface keeps it
 // until the next one arrives, the renderer until the frame that read it is done, and only then is it released to the
 // client. The client's writes reach the GPU without a cache flush only where GPU reads snoop the CPU caches: Intel with
-// an LLC (iris everywhere, crocus from Sandy Bridge) and radeon. On Intel without an LLC (GM45, Bay Trail) the GPU
+// an LLC (iris everywhere, crocus from Sandy Bridge) and radeon. On crocus without an LLC (GM45, Bay Trail) the GPU
 // reads memory, so there the compositor writes the client's cache lines back itself at every commit, the damage since
 // the buffer's last commit (CCPUFlushTracker; clflush, x86 only; without it the screen shows specks of old glyphs):
 // still far cheaper than a copy (Chromebook
-// terminal-scroll 7.2 -> 5.5% of a CPU, Qt's software scroll 12.9 -> 4.1, 2026-10-29). "force" takes every driver
+// terminal-scroll 7.2 -> 5.5% of a CPU, Qt's software scroll 12.9 -> 4.1, 2026-10-29). iris without an LLC (Meteor
+// Lake) copies instead: its flush costs more than the copy, see zeroCopyAllowed(). "force" takes every driver
 // without a flush, "flush" every driver with one.
 static bool   s_flushWrites = false;
 static bool   s_alignRows   = false;   // radeon: see CWLSHMBuffer::tryZeroCopy()
@@ -69,6 +70,14 @@ static bool   zeroCopyAllowed() {
         if (g_pCompositor->m_drm.fd >= 0 && ioctl(g_pCompositor->m_drm.fd, DRM_IOCTL_I915_GETPARAM, &gp) == 0 && llc) {
             allowed = 1;
             why += ", LLC";
+        } else if (DRIVER == "iris") {
+            // iris without an LLC (Meteor Lake; also any GPU on the xe kernel driver, where the i915 query fails, not
+            // measured there) does not read a udmabuf's pages through the CPU caches either (stale pixels with
+            // "force"), and its CPU flushes a large window's damage far slower than it copies it: MSI Claw (Meteor
+            // Lake, 1920x1080 at 120 Hz) terminal-scroll 59.7 -> 7.0 % of a CPU, qt-software-scroll 36.4 -> 5.2, resize
+            // 72.5 -> 11.2 (and 80 -> 120 fps) flushed -> copied, 2026-11-27. The flush stays for the crocus GPUs it was
+            // measured on
+            why += " without an LLC, copies";
         } else {
 #if defined(__x86_64__) || defined(__i386__)
             // GM45, Bay Trail: the GPU reads memory, so the compositor writes the client's lines back itself
