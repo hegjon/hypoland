@@ -252,6 +252,9 @@ void CLayerSurface::onMap() {
 void CLayerSurface::onUnmap() {
     LOG(Log::DEBUG, "LayerSurface {:x} unmapped", rc<uintptr_t>(m_layerSurface.get()));
 
+    // unmapping can drop the last other reference to us (e.g. at shutdown)
+    const auto SELF = m_self.lock();
+
     IPC::Socket2::sock()->postEvent({.event = "closelayer", .data = m_layerSurface->m_layerNamespace});
     Event::bus()->m_events.layer.closed.emit(m_self.lock());
 
