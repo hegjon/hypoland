@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Builds the Arch package from the working tree and installs it on test machines (see
 # ~/Work/infrastructure/MACHINES.md): copies it into the pacman cache there, so the versions before it stay for going
-# back, installs it with pacman, restarts SDDM (which logs in again) and checks the new session with
-# `scripts/bench/measure.sh --mode check`, sent there by scripts/bench/target.sh. A passing check ends with one more
-# restart, which the checked compositor has to leave without a core dump. Logs in as root@<host>. The hosts are
+# back, installs it with pacman, logs in again (SDDM or greetd, scripts/bench/lib/relogin.sh) and checks the new
+# session with `scripts/bench/measure.sh --mode check`, sent there by scripts/bench/target.sh. A passing check ends with
+# one more login, which the checked compositor has to leave without a core dump. Logs in as root@<host>. The hosts are
 # deployed in parallel, each into its own log.
 #
 # Usage: scripts/deploy.sh [options] host...
@@ -11,7 +11,7 @@
 #   --no-build     install the package that was built last
 #   --no-install   only check the session that is running (the aarch64 Galaxy Book builds its own package on
 #                  the machine, see ~/Work/infrastructure/MACHINES.md)
-#   --restart      restart SDDM also with --no-install: a machine left without input locks its session after
+#   --restart      log in again also with --no-install: a machine left without input locks its session after
 #                  5 minutes, and only a new session gets past the lock screen
 #   --no-check     install and restart, check nothing
 #   --debug        install hypoland-debug too, the symbols perf needs (profile.sh)
@@ -78,12 +78,14 @@ fi
 
 # ---- one host, its output goes into its log
 
-new_session() { # host: restarts SDDM, which logs in again, and waits until a new compositor holds the lock of its instance
-    # the user's compositor, not SDDM's greeter: Omarchy's greeter runs hypoland as user sddm with an instance lock of
-    # its own, and when the autologin fails it is all there is (2026-11-12, the X200's check ran on the greeter)
-    local h=$1 old user="ps -o pid=,user= --sort=start_time -C hypoland | awk '\$2 != \"sddm\" {p = \$1} END {print p}'"
+new_session() { # host: the display manager's autologin (SDDM or greetd) logs in again
+    # (scripts/bench/lib/relogin.sh), and waits until a new compositor holds the lock of its instance
+    # the user's compositor, not a greeter's: Omarchy's SDDM greeter runs hypoland as user sddm with an instance lock of
+    # its own, and when the autologin fails it is all there is (2026-11-12, the X200's check ran on the greeter);
+    # greetd's runs as user greeter
+    local h=$1 old user="ps -o pid=,user= --sort=start_time -C hypoland | awk '\$2 != \"sddm\" && \$2 != \"greeter\" {p = \$1} END {print p}'"
     old=$("${SSH[@]}" "root@$h" "$user")
-    "${SSH[@]}" "root@$h" "systemctl restart sddm"
+    { cat scripts/bench/lib/relogin.sh; echo relogin; } | "${SSH[@]}" "root@$h" bash -s
     "${SSH[@]}" "root@$h" "for i in \$(seq 1 60); do
             P=\$($user)
             [ -n \"\$P\" ] && [ \"\$P\" != '$old' ] && grep -qx \"\$P\" /run/user/*/hypr/*/hyprland.lock 2>/dev/null && exit 0
@@ -121,9 +123,9 @@ deploy() { # host
 
     if [ "$RESTART" = 1 ]; then
         if new_session "$h"; then
-            echo "PASS  new session after restarting SDDM"
+            echo "PASS  new session after a new login (SDDM or greetd)"
         else
-            echo "FAIL  no new compositor within 60 s of restarting SDDM"
+            echo "FAIL  no new compositor within 60 s of a new login (SDDM or greetd)"
             return 1
         fi
     fi
@@ -146,7 +148,7 @@ deploy() { # host
     old=$("${SSH[@]}" "root@$h" "pgrep -n -x hypoland")
     since=$("${SSH[@]}" "root@$h" "date +%s")
     if ! new_session "$h"; then
-        echo "FAIL  no new compositor within 60 s of restarting SDDM after the checks"
+        echo "FAIL  no new compositor within 60 s of a new login after the checks"
         return 1
     fi
     # systemd-coredump takes a few seconds to write the core

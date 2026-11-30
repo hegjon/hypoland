@@ -1,15 +1,17 @@
 # shellcheck shell=bash
 # Part of measure.sh: the compositor under test, its session, and the clients started in it.
 
-# the newest one that is not SDDM's greeter: Omarchy's greeter runs the same compositor as user sddm, and after a failed
-# autologin (2026-11-12 on the X200, two SDDM restarts at once) it is the only one, which a check took for the session
+# the newest one that is not a greeter's: Omarchy's SDDM greeter runs the same compositor as user sddm, and after a
+# failed autologin (2026-11-12 on the X200, two SDDM restarts at once) it is the only one, which a check took for the
+# session; greetd's greeter (Omarchy edge since 2026-11-28) runs it as user greeter
 for name in ${PROCESS:-hypoland Hypoland Hyprland}; do
-    P=$(ps -o pid=,user= --sort=start_time -C "$name" 2>/dev/null | awk '$2 != "sddm" {p = $1} END {print p}')
+    P=$(ps -o pid=,user= --sort=start_time -C "$name" 2>/dev/null | awk '$2 != "sddm" && $2 != "greeter" {p = $1} END {print p}')
     [ -n "$P" ] && PROCESS=$name && break
 done
 if [ -z "${P:-}" ]; then
-    if pgrep -u sddm -x 'hypoland|Hypoland|Hyprland' >/dev/null 2>&1; then
-        echo "only SDDM's greeter runs a compositor: no user session (did the autologin fail? systemctl restart sddm as root)"
+    if ps -o user= -C hypoland,Hypoland,Hyprland 2>/dev/null | grep -qx -E 'sddm|greeter'; then
+        echo "only the greeter runs a compositor: no user session (did the autologin fail? a new login as root:" \
+            ". lib/relogin.sh; relogin)"
     else
         echo "no compositor is running (looked for ${PROCESS:-hypoland, Hypoland, Hyprland})"
     fi

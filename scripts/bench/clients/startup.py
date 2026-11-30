@@ -10,7 +10,9 @@
 # exec_ms is the time from SDDM's start until then (its autologin and uwsm), the same for any compositor. The old session
 # is gone before SDDM starts again, as the night runner (abnight.sh) does it: a plain `systemctl restart sddm` under
 # Hyprland 0.57.0, whose session did not end on SIGTERM in time, had systemd kill SDDM, and the new autologin failed
-# while the old session still held the VT ("Failed to take control of /dev/tty1"), leaving SDDM's greeter.
+# while the old session still held the VT ("Failed to take control of /dev/tty1"), leaving SDDM's greeter. On a greetd
+# machine (Omarchy edge since 2026-11-28) greetd takes SDDM's place, as in lib/relogin.sh: its old login session and
+# greeter have to be gone and its once-per-boot autologin mark removed before it starts again.
 import argparse
 import glob
 import os
@@ -65,6 +67,42 @@ def poll(cond, timeout, step=0.01):
     return None
 
 
+def display_manager():
+    """sddm, or greetd (Omarchy edge since 2026-11-28): the one display-manager.service names, as in lib/relogin.sh"""
+    name = os.path.basename(os.path.realpath("/etc/systemd/system/display-manager.service")).removesuffix(".service")
+    return name if name in ("sddm", "greetd") else "sddm"
+
+
+def pids_of_user(name):
+    try:
+        uid = pwd.getpwnam(name).pw_uid
+    except KeyError:
+        return set()
+    found = set()
+    for d in glob.glob("/proc/[0-9]*"):
+        try:
+            if os.stat(d).st_uid == uid:
+                found.add(int(d.split("/")[2]))
+        except OSError:
+            pass
+    return found
+
+
+def old_logins(users):
+    """The users' login sessions of a display manager (PAM service sddm*, greetd* or omarchy-login) still there"""
+    left = []
+    out = subprocess.run(["loginctl", "list-sessions", "--no-legend"], capture_output=True, text=True,
+                         check=False).stdout
+    for line in out.splitlines():
+        f = line.split()
+        if len(f) >= 3 and f[2] in users:
+            service = subprocess.run(["loginctl", "show-session", f[0], "-p", "Service", "--value"],
+                                     capture_output=True, text=True, check=False).stdout.strip()
+            if service.startswith(("sddm", "greetd")) or service == "omarchy-login":
+                left.append(f[0])
+    return left
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--process", required=True)
@@ -92,16 +130,27 @@ def main():
             users.add(pwd.getpwuid(os.stat(f"/proc/{p}").st_uid).pw_name)
         except (OSError, KeyError):
             pass
-    subprocess.run(["systemctl", "stop", "sddm"], timeout=args.timeout + 30, check=False)
+    users -= {"sddm", "greeter"}
+    dm = display_manager()
+    subprocess.run(["systemctl", "stop", dm], timeout=args.timeout + 30, check=False)
     if poll(lambda: not (pids(args.process) & old), 20, 0.2) is None:
-        print("startup.py: the old compositor was still running 20 s after SDDM stopped", flush=True)
+        print(f"startup.py: the old compositor was still running 20 s after {dm} stopped", flush=True)
     for user in users:
         subprocess.run(["systemctl", "--user", "-M", f"{user}@", "stop", "graphical-session.target",
                         "graphical-session-pre.target"], timeout=30, check=False,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(2)
+    if dm == "greetd":
+        # the old login session (PAM service omarchy-login) and greetd's greeter have to be gone, or the autologin fails
+        # and the greeter's login screen shows; the autologin runs again only without greetd's once-per-boot mark
+        if poll(lambda: not old_logins(users) and not pids_of_user("greeter"), 90, 0.5) is None:
+            print("startup.py: the old login session was still there 90 s after greetd stopped", flush=True)
+        try:
+            os.remove("/run/greetd.run")
+        except FileNotFoundError:
+            pass
     restart = boot()
-    subprocess.run(["systemctl", "start", "sddm"], timeout=args.timeout, check=False)
+    subprocess.run(["systemctl", "start", dm], timeout=args.timeout, check=False)
     # the compositor is the new process of that name that holds an instance lock file (its pid on the first line, the
     # Wayland socket next to it): stock Hyprland 0.57.0 starts a short-lived process of the same name before it
     def instance():

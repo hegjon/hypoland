@@ -80,7 +80,7 @@ check_output() {
     pass "output $MONITOR: $(H monitors | awk -v m="$MONITOR" '$1 == "Monitor" {on = $2 == m} on && /@/ {print $1; exit}')${HEADLESS:+, headless}"
     if H monitors | grep -q "solitaryBlockedBy:.*lock"; then
         # the lock screen covers every window, and only the password or a new session ends it
-        fail "the session is locked, nothing else was checked (systemctl restart sddm as root gives a new session)"
+        fail "the session is locked, nothing else was checked (a new login gives a new session: deploy.sh --restart)"
         return 1
     fi
     pass "no lock screen in the way"
