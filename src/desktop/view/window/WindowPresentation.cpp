@@ -248,9 +248,8 @@ bool CWindowPresentation::opaque(const Render::SWindowRenderPresentation& presen
     if (m_window.backend().isX11())
         return solitaryResource->m_current.texture->m_opaque;
 
-    // TODO: this is wrong
-    const auto EXTENTS = solitaryResource->m_current.opaque.getExtents();
-    if (EXTENTS.w >= solitaryResource->m_current.bufferSize.x && EXTENTS.h >= solitaryResource->m_current.bufferSize.y)
+    const auto& STATE = solitaryResource->m_current;
+    if (CRegion{CBox{{}, STATE.size}}.subtract(STATE.opaque).empty())
         return true;
 
     return solitaryResource->m_current.texture->m_opaque;
