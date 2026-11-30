@@ -404,6 +404,72 @@ check_logs() {
     if pgrep -x "$PROCESS" | grep -qx "$P"; then pass "the compositor ran through without a restart"; else fail "the compositor restarted or died"; fi
 }
 
+# Omarchy's workspace layouts (Super + L; Appearance > Workspace Layout: tiling, floating, scrolling): a floating or
+# scrolling workspace puts the test windows elsewhere, and Omarchy's dock comes out over them. The checks run on tiling
+# (dwindle) workspaces: every workspace on another layout is set to tiling with the Lua call
+# omarchy-hyprland-workspace-layout-toggle makes (o.workspace_mode), without its notification, which would be drawn
+# over the test windows, and without its saved file, so a new login brings the user's layouts back anyway; restore()
+# puts them back at the exit
+TILING_BACK=()
+tiling_workspaces() {
+    local current=/usr/share/omarchy/bin/omarchy-hyprland-workspace-layout-current ws mode
+    [ -x "$current" ] || return 0
+    for ws in 1 2 3 4 5 6 7 8 9 10; do
+        mode=$(asuser timeout 8 "$current" "$ws" 2>/dev/null)
+        [ -n "$mode" ] && [ "$mode" != dwindle ] || continue
+        if [ "$(H eval "o.workspace_mode({ workspace = \"$ws\", mode = \"dwindle\" })" 2>/dev/null)" = ok ]; then
+            TILING_BACK+=("$ws:$mode")
+        else
+            fail "workspace $ws stays $mode: could not set it to tiling"
+        fi
+    done
+    [ ${#TILING_BACK[@]} -gt 0 ] || return 0
+    asuser timeout 5 /usr/share/omarchy/bin/omarchy-shell -q omarchy.dock refresh >/dev/null 2>&1
+    info "workspaces set to tiling for the checks: ${TILING_BACK[*]} (workspace:layout before, put back at the end)"
+}
+tiling_restore() {
+    local w
+    for w in "${TILING_BACK[@]}"; do
+        H eval "o.workspace_mode({ workspace = \"${w%%:*}\", mode = \"${w#*:}\" })" >/dev/null 2>&1
+    done
+    [ ${#TILING_BACK[@]} -gt 0 ] && asuser timeout 5 /usr/share/omarchy/bin/omarchy-shell -q omarchy.dock refresh >/dev/null 2>&1
+    TILING_BACK=()
+}
+
+# Omarchy's dock (since 2026-11-26) comes out on an empty workspace and hides once it has a window ("Hide Dock on App"),
+# and a screenshot taken while it goes caught its panel over the test window (xps 2026-11-30: render screenshot, 107659
+# pixels up to 15 levels darker in a 430x68 box at the bottom middle, on tiling workspaces too). The checks run with it
+# set to hidden (it comes out only while the pointer is at its edge, over the dock's own width; the checks park the
+# pointer in a corner), with Omarchy's own command, and its config file (~/.config/omarchy/shell.json) is put back as it
+# was byte for byte at the end, then reloaded
+DOCK_SAVED=""
+dock_hidden() {
+    local dock=/usr/share/omarchy/bin/omarchy-dock conf="$USERHOME/.config/omarchy/shell.json" now
+    [ -x "$dock" ] || return 0
+    now=$(asuser timeout 8 "$dock" visibility 2>/dev/null)
+    [ -n "$now" ] && [ "$now" != hidden ] && [ "$now" != off ] || return 0
+    DOCK_SAVED=$(mktemp)
+    if [ -f "$conf" ]; then cp -p "$conf" "$DOCK_SAVED"; else echo none >"$DOCK_SAVED.none"; fi
+    if asuser timeout 15 "$dock" visibility hidden >/dev/null 2>&1; then
+        sleep 2 # the dock's own animation as it goes
+        info "Omarchy's dock hidden for the checks (was $now, put back at the end)"
+    else
+        fail "could not hide Omarchy's dock (it was $now)"
+    fi
+}
+dock_restore() {
+    local conf="$USERHOME/.config/omarchy/shell.json"
+    [ -n "$DOCK_SAVED" ] || return 0
+    if [ -e "$DOCK_SAVED.none" ]; then
+        rm -f "$conf" "$DOCK_SAVED.none"
+    else
+        cat "$DOCK_SAVED" >"$conf" # into the same file, which keeps its owner and mode
+    fi
+    rm -f "$DOCK_SAVED"
+    DOCK_SAVED=""
+    asuser timeout 10 /usr/share/omarchy/bin/omarchy-shell shell reloadConfig >/dev/null 2>&1
+}
+
 checks() {
     local since
     # a session that was just started needs a moment for its shell and autostart
@@ -414,6 +480,8 @@ checks() {
         return
     fi
     pass "compositor running, hyprctl responds"
+    tiling_workspaces
+    dock_hidden
     info "$(H version | head -1 | sed 's/ (.*//')"
     info "$(H version | grep -m1 '^Hypoland')"
     check_config

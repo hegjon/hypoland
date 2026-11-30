@@ -23,6 +23,8 @@ restore() {
     [ -n "$INHIBIT" ] && kill "$INHIBIT" 2>/dev/null
     [ -n "${SAMPLER:-}" ] && kill "$SAMPLER" 2>/dev/null
     [ -n "$HEADLESS" ] && H output remove "$HEADLESS" >/dev/null
+    declare -F tiling_restore >/dev/null && tiling_restore
+    declare -F dock_restore >/dev/null && dock_restore
     dispatch "hl.dsp.focus({workspace=1})" "workspace 1"
 }
 trap restore EXIT
