@@ -705,6 +705,74 @@ workload_shm_fullwindow() {
     sleep 1
 }
 
+# `firefox` and `ladybird` (added 2026-11-30, asked for by the user): the page of shm-fullwindow, Chromium's workload,
+# in the two other browser engines Omarchy installs (Install > Browser). Firefox is the `firefox` package (Omarchy's
+# repository's build where its database has one, else Arch's), on Wayland; Ladybird is Omarchy's `ladybird-bin`
+# (omacom/omarchy#20537, 2026-11-28; its own engine, a Qt window on Wayland that draws its pages through a Compositor
+# process). Each runs on a fresh profile in the clients' directory, set up so its first-run pages stay away (Firefox's
+# terms-of-use dialog, Ladybird's about:welcome tab in front of the page), and opens the page from a file. Neither is
+# pinned: bench.txt's header line `apps:` has their packages. A browser that maps no window marks the run invalid.
+BROWSER_PAGE="<body style='background:linear-gradient(90deg,red,blue)'><marquee scrollamount=20 style='font:60px sans-serif;color:white'>Hypoland</marquee><div style='animation:s 2s linear infinite;width:200px;height:200px;background:lime'></div><style>@keyframes s{to{transform:translateX(900px) rotate(360deg)}}</style>"
+browser_page() { # page html, file name: writes it into the clients' directory, prints its file: URL
+    asuser sh -c 'printf "%s" "$0" >"$1"' "$1" "$CLIENTDIR/$2"
+    echo "file://$CLIENTDIR/$2"
+}
+# the command line of a browser on a fresh profile, whose first run shows nothing but the page
+browser() { # firefox|ladybird, url
+    case $1 in
+        firefox)
+            # the prefs that keep a new profile's first-run dialogs and tabs away, and Omarchy's fractional scale
+            # (its policies.json, which omarchy-install-browser puts in place, sets it too)
+            asuser sh -c 'mkdir -p "$0" && printf "user_pref(%s);\n" "$@" >"$0/user.js"' "$CLIENTDIR/firefox" \
+                '"browser.preonboarding.enabled", false' \
+                '"termsofuse.bypassNotification", true' \
+                '"datareporting.policy.dataSubmissionPolicyBypassNotification", true' \
+                '"toolkit.telemetry.reportingpolicy.firstRun", false' \
+                '"browser.aboutwelcome.enabled", false' \
+                '"trailhead.firstrun.didSeeAboutWelcome", true' \
+                '"browser.startup.homepage_override.mstone", "ignore"' \
+                '"startup.homepage_welcome_url", ""' \
+                '"startup.homepage_welcome_url.additional", ""' \
+                '"browser.shell.checkDefaultBrowser", false' \
+                '"browser.sessionstore.resume_from_crash", false' \
+                '"widget.wayland.fractional-scale.enabled", true'
+            echo "exec env MOZ_ENABLE_WAYLAND=1 firefox --no-remote --profile $CLIENTDIR/firefox '$2'"
+            ;;
+        ladybird)
+            # firstRunComplete leaves out about:welcome (LibWebView/Application.cpp puts it before the URLs otherwise)
+            asuser sh -c 'mkdir -p "$0/config" && echo "{\"firstRunComplete\":true,\"restorePreviousSession\":false}" >"$0/config/Settings.json"' \
+                "$CLIENTDIR/ladybird"
+            echo "exec env QT_QPA_PLATFORM=wayland ladybird --profile-path $CLIENTDIR/ladybird --new-window '$2'"
+            ;;
+    esac
+}
+browser_class() { # firefox|ladybird: the class of its window
+    case $1 in
+        firefox) echo firefox ;;
+        ladybird) echo org.ladybird.Ladybird ;;
+    esac
+}
+browser_workload() { # firefox|ladybird
+    # Firefox's first minute on a new profile is busy in its parent process (IndexedDB filled by a DOM worker, the
+    # main thread, in bursts 25 and 45 s in: on the XPS 50 to 110% of a CPU against 26% after), so it is measured
+    # from 60 s on. Ladybird is steady 10 s after its start; it gets the 24 s of Chromium's workload.
+    local settle=24
+    [ "$1" = firefox ] && settle=60
+    client $((SECONDS_PER_RUN + settle + 16)) "$(browser "$1" "$(browser_page "$BROWSER_PAGE" "$1.html")")"
+    sleep $settle
+    if ! H -j clients 2>/dev/null | grep -q "\"class\": *\"$(browser_class "$1")\""; then
+        echo "    $1 mapped no window"
+        value "invalid.$1" 1
+    fi
+    rec "$1"
+    stop_clients
+    sleep 1
+}
+needs_firefox="firefox"
+workload_firefox() { browser_workload firefox; }
+needs_ladybird="ladybird"
+workload_ladybird() { browser_workload ladybird; }
+
 # Three terminals and workspace 1 and 2 in turns, twice a second. Then how long a switch takes to show, by keys: to
 # a neighbouring window and to the other workspace (latency.workspace-switch.*, see switching())
 needs_workspace_switch="foot"

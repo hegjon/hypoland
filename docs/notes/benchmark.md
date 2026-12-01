@@ -177,6 +177,21 @@ the current state; the notes say what was tried, measured and dropped. Add new f
   compositor put on the screen, in milliseconds (percent times ten over `fps.<workload>.screen`), so a build that shows
   more frames is not read as one that costs more: on the X200 `gtk3-scroll` went from 14.4% at 40 fps to 18.2% at 55
   with the alpha bounds, which is 3.6 to 3.3 ms of compositor CPU a frame.
+- `firefox` and `ladybird` (added 2026-11-30, asked for by the user): the page of `shm-fullwindow` (Chromium) in the
+  two other engines Omarchy's Install > Browser offers, each on a fresh profile in the clients' directory, the page
+  opened from a file. Firefox is the `firefox` package (Omarchy's repository's 161.0-1 build, first in `pacman.conf`)
+  with a `user.js` that keeps the first-run screens away (the Terms-of-Use modal sat over the page without
+  `browser.preonboarding.enabled=false` / `termsofuse.bypassNotification=true`). Ladybird is Omarchy's `ladybird-bin`
+  (omacom/omarchy#20537, `/opt/ladybird`, its own Qt on Wayland, the page drawn by its Compositor process); its
+  profile gets `config/Settings.json` with `firstRunComplete`, or LibWebView puts an `about:welcome` tab in front of
+  the page. A new Firefox profile keeps the parent process busy for its first minute (IndexedDB filled by a DOM
+  worker, bursts 25 and 45 s in, 50 to 110% of a CPU on the XPS against 26% after), so `firefox` measures from 60 s,
+  `ladybird` (steady after 10 s) from 24 s like Chromium. A browser that maps no window marks the run
+  `invalid.<name>`; the session check draws the test color in both (`check_browsers`). Neither is pinned: `apps:` in
+  `bench.txt` now lists chromium, firefox and ladybird-bin too. First run, XPS, Hypoland 0.4.0-2, 3 rounds
+  (compositor / clients, all at 60 fps on the screen): Chromium 4.2% / 13.6%, Firefox 4.1% / 13.8%, Ladybird 3.7% /
+  5.6% (`test-results/bench-20261130-183345-xps-browsers-pilot2`). With the 24 s settle (pilot 1) Firefox's clients
+  read 58.8% in round 1 and 14.3% in round 2 at the same compositor cost.
 - OpenMetrics (2026-11-16, asked for by the user): next to `values.txt`, `bench.sh` writes `results.om` and a night's
   `report.sh` (from `test-results/night-20261116/`) one per compositor, with every value of every round or block instead
   of the medians, labelled with what it was measured on, so that a file says what it holds without its directory and

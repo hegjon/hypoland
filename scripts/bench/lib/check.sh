@@ -186,6 +186,29 @@ check_chromium() {
     sleep 1
 }
 
+# Firefox and Ladybird (since 2026-11-30) on the test color, started as their workloads start them (workloads.sh)
+check_browsers() {
+    local b name before url
+    for b in firefox ladybird; do
+        name=Firefox
+        [ $b = ladybird ] && name=Ladybird
+        if [ -n "$(missing $b)" ]; then
+            skip "$name is not installed"
+            continue
+        fi
+        before=$(nclients)
+        url=$(browser_page "<body style='background:#ff00ff'>" "check-$b.html")
+        client 90 "$(browser $b "$url")"
+        if mapped "$before" 40; then
+            check_drawn "$name draws its page" $b.png 60
+        else
+            fail "$name did not map a window"
+        fi
+        stop_clients
+        sleep 1
+    done
+}
+
 # a window of each toolkit, drawn on the screen and getting its frames
 check_toolkits() {
     local tk what needs lacking before log fps
@@ -489,6 +512,7 @@ checks() {
     check_window
     check_render
     check_chromium
+    check_browsers
     check_toolkits
     check_tk
     check_clients
