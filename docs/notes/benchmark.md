@@ -192,6 +192,28 @@ the current state; the notes say what was tried, measured and dropped. Add new f
   (compositor / clients, all at 60 fps on the screen): Chromium 4.2% / 13.6%, Firefox 4.1% / 13.8%, Ladybird 3.7% /
   5.6% (`test-results/bench-20261130-183345-xps-browsers-pilot2`). With the 24 s settle (pilot 1) Firefox's clients
   read 58.8% in round 1 and 14.3% in round 2 at the same compositor cost.
+- `brave-origin` (added 2026-12-01, asked for by the user): the same page in Brave Origin, measured the way Omarchy's
+  menu installs it (Install > Browser > Brave Origin, `omarchy-install-browser brave-origin`; the user's call):
+  `brave-origin-bin` from Omarchy's repository (1:1.100.59), Omarchy's managed policies in `/etc/brave/policies/managed`
+  (`omarchy.json`, the theme's `color.json`, `omarchy-low-memory.json` with memory saver), Chromium's flags copied to
+  `~/.config/brave-origin-flags.conf` (Wayland, Omarchy's three extensions, `--no-first-run`), the native messaging
+  hosts, and the default profile seeded on the system title bar. On the lab, `bench.yml` (infrastructure) runs the
+  installer as `a` (`files/omarchy-browser.sh`). The workload starts `/usr/bin/brave-origin` as the desktop entry does,
+  which adds the flags file, on a fresh profile seeded like the default one, plus `--skip-origin-startup-dialog`,
+  which takes the Linux free tier a user picks once in a purchase dialog that otherwise covers the screen (brave-core's
+  `BraveOriginStartupView`). Steady about 12 s after its start, so the 24 s of Chromium's workload. A first pilot ran
+  the AUR's `brave-origin-beta-bin` 1.101.57 straight from `/opt` (an old checkout of Omarchy named that package).
+  Chromium and Brave leave the clients' slice: on their first use of the XDG desktop portal the browser process starts
+  a scope of its own, `app-org.chromium.Chromium[.beta]-<pid>.scope` in `app.slice`. Chromium 158 moves only the
+  browser process there, Brave Origin (the 1.101 beta, by hand) every process it has, so Brave's time in the slice dropped to 0 after its
+  first 5 s (a hand run), and `shm-fullwindow`'s missed the browser process (13.6% on the XPS where it is 18.4%). Since
+  2026-12-01 `bench()` adds the cgroups of the clients' sessions outside the slice (`escaped()` in `measuring.sh`,
+  listed in `bench.txt` under the workload's line), so `shm-fullwindow`'s `clients_percent` before that date does not
+  compare with the one after; the compositor's numbers are unchanged. Now clients plus compositor come within 0.5% of
+  `total_percent`. First run, XPS, 2 rounds (compositor / clients): Chromium 4.0-4.4% / 17.8-18.9%, Firefox 4.2% /
+  14.5%, Ladybird 3.5-3.6% / 5.8-5.9% (`test-results/bench-20261201-084353-xps-brave-origin-pilot`); Brave Origin as
+  Omarchy installs it, 3 rounds: 4.0-4.4% / 17.0-21.5% against Chromium's 3.9-4.1% / 16.1-17.5% in the same run, all
+  at 60 fps (`test-results/bench-20261201-092634-xps-brave-origin-omarchy`).
 - OpenMetrics (2026-11-16, asked for by the user): next to `values.txt`, `bench.sh` writes `results.om` and a night's
   `report.sh` (from `test-results/night-20261116/`) one per compositor, with every value of every round or block instead
   of the medians, labelled with what it was measured on, so that a file says what it holds without its directory and

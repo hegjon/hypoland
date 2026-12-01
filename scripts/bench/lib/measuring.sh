@@ -13,6 +13,35 @@ TICK_NS=$((1000000000 / $(getconf CLK_TCK)))
 busytime() { awk -v t=$TICK_NS '$1 == "cpu" {printf "%.0f\n", ($2 + $3 + $4 + $7 + $8 + $9) * t; exit}' /proc/stat; }
 cgroot() { [ -n "$USERCG" ] && echo "/sys/fs/cgroup$USERCG"; }
 
+# Chromium and Brave leave the scope they were started in: on its first use of the XDG desktop portal the browser
+# process starts a scope of its own next to the clients' slice, app-org.chromium.Chromium[.beta]-<pid>.scope
+# (components/dbus/xdg/systemd.cc). Chromium 158 moves only that process (its zygotes, GPU process and renderers
+# stay), Brave Origin 1.101 all of them. Until 2026-12-01 their time was left out of clients_percent. These are the
+# cgroups the clients' processes are in outside the slice, found by their sessions (client() starts each with
+# setsid), to be counted with it; a scope made inside a workload's window is not
+escaped() {
+    local pidfile sid p cg
+    for pidfile in "$CLIENTDIR"/client.*.pid; do
+        sid=$(cat "$pidfile" 2>/dev/null)
+        [[ $sid =~ ^[0-9]+$ ]] || continue
+        for p in $(pgrep -s "$sid"); do
+            cg=$(sed -n 's/^0:://p' "/proc/$p/cgroup" 2>/dev/null)
+            [ -n "$cg" ] && [[ $cg != *"/$SLICE/"* ]] && [[ $cg != *"/$SLICE" ]] && echo "/sys/fs/cgroup$cg"
+        done
+    done | sort -u
+}
+cgsum() { # cgroup paths: their CPU time together, empty when the first is not there
+    local c t s
+    s=$(cgtime "$1") || return
+    [ -n "$s" ] || return
+    shift
+    for c in "$@"; do
+        t=$(cgtime "$c")
+        s=$((s + ${t:-0}))
+    done
+    echo "$s"
+}
+
 # The frames the compositor put on the screen: its page flips, counted as the flip events DRM delivers to it (the
 # same tracepoint on i915, radeon and msm), with perf as root. A client's own frame rate is fps.<workload>. A sum of
 # CPU time says little without them: a compositor that shows more frames makes its clients draw more (resize on the
@@ -87,7 +116,7 @@ window() { # name
 }
 
 bench() { # name
-    local name=$1 t0 t1 c0 c1 m0 m1 u0 u1 k0 k1 b0 b1 sampler="" flipper="" user
+    local name=$1 t0 t1 c0 c1 m0 m1 u0 u1 k0 k1 b0 b1 sampler="" flipper="" user away
     if command -v pidstat >/dev/null; then
         pidstat -u -p $P 1 "$SECONDS_PER_RUN" >"$OUT/$name.pidstat" &
         sampler=$!
@@ -100,13 +129,15 @@ bench() { # name
     fi
     battery_check
     user=$(cgroot)
-    m0=$(mark) c0=$(cputime) t0=$(date +%s%N) u0=$(cgtime "$user") k0=$(cgtime "$user/$SLICE") b0=$(busytime)
+    mapfile -t away < <(escaped)
+    m0=$(mark) c0=$(cputime) t0=$(date +%s%N) u0=$(cgtime "$user") k0=$(cgsum "$user/$SLICE" "${away[@]}") b0=$(busytime)
     window "$name"
-    c1=$(cputime) t1=$(date +%s%N) u1=$(cgtime "$user") k1=$(cgtime "$user/$SLICE") b1=$(busytime) m1=$(mark)
+    c1=$(cputime) t1=$(date +%s%N) u1=$(cgtime "$user") k1=$(cgsum "$user/$SLICE" "${away[@]}") b1=$(busytime) m1=$(mark)
     WINDOW_END=$t1 # for a workload that checks its client was still at work then
     [ -n "$sampler" ] && wait "$sampler"
     [ -n "$flipper" ] && wait "$flipper"
     echo "--- $name; clients: $(clients)$(in_the_way)"
+    [ ${#away[@]} -gt 0 ] && echo "    clients outside the slice, counted with it: ${away[*]##*/}"
     [ -n "$(in_the_way)" ] && value "invalid.$name" 1
     cpu=$(percent $((c1 - c0)) $((t1 - t0)))
     value "cpu.$name.percent" "$cpu"

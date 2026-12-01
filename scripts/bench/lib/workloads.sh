@@ -712,13 +712,22 @@ workload_shm_fullwindow() {
 # process). Each runs on a fresh profile in the clients' directory, set up so its first-run pages stay away (Firefox's
 # terms-of-use dialog, Ladybird's about:welcome tab in front of the page), and opens the page from a file. Neither is
 # pinned: bench.txt's header line `apps:` has their packages. A browser that maps no window marks the run invalid.
+# `brave-origin` (added 2026-12-01, asked for by the user) is Brave Origin as Omarchy's menu installs it (Install >
+# Browser > Brave Origin, `omarchy-install-browser brave-origin`, the user: measure it the way it is installed on
+# Omarchy): `brave-origin-bin` from Omarchy's repository, Omarchy's managed policies in /etc/brave/policies/managed
+# (memory saver on 8 GB machines, the theme color, three force-installed extensions), Chromium's flags in
+# ~/.config/brave-origin-flags.conf (Wayland, its extensions, --no-first-run), and a default profile on the system
+# title bar. On the lab the installer is run by ~/Work/infrastructure/files/omarchy-browser.sh (bench.yml). It is
+# started as its desktop entry starts it, through /usr/bin/brave-origin, which reads the flags file, on a fresh profile
+# seeded the way the installer seeds the default one. --skip-origin-startup-dialog takes the free tier, which a user
+# picks once in the purchase dialog that otherwise covers the screen (brave-core's BraveOriginStartupView).
 BROWSER_PAGE="<body style='background:linear-gradient(90deg,red,blue)'><marquee scrollamount=20 style='font:60px sans-serif;color:white'>Hypoland</marquee><div style='animation:s 2s linear infinite;width:200px;height:200px;background:lime'></div><style>@keyframes s{to{transform:translateX(900px) rotate(360deg)}}</style>"
 browser_page() { # page html, file name: writes it into the clients' directory, prints its file: URL
     asuser sh -c 'printf "%s" "$0" >"$1"' "$1" "$CLIENTDIR/$2"
     echo "file://$CLIENTDIR/$2"
 }
 # the command line of a browser on a fresh profile, whose first run shows nothing but the page
-browser() { # firefox|ladybird, url
+browser() { # firefox|ladybird|brave-origin, url
     case $1 in
         firefox)
             # the prefs that keep a new profile's first-run dialogs and tabs away, and Omarchy's fractional scale
@@ -744,15 +753,22 @@ browser() { # firefox|ladybird, url
                 "$CLIENTDIR/ladybird"
             echo "exec env QT_QPA_PLATFORM=wayland ladybird --profile-path $CLIENTDIR/ladybird --new-window '$2'"
             ;;
+        brave-origin)
+            # omarchy-install-browser's seed_system_title_bar
+            asuser sh -c 'mkdir -p "$0/Default" && echo "{\"browser\":{\"custom_chrome_frame\":false}}" >"$0/Default/Preferences"' \
+                "$CLIENTDIR/brave-origin"
+            echo "exec brave-origin --skip-origin-startup-dialog --user-data-dir=$CLIENTDIR/brave-origin '$2'"
+            ;;
     esac
 }
-browser_class() { # firefox|ladybird: the class of its window
+browser_class() { # firefox|ladybird|brave-origin: the class of its window
     case $1 in
         firefox) echo firefox ;;
         ladybird) echo org.ladybird.Ladybird ;;
+        brave-origin) echo brave-origin ;;
     esac
 }
-browser_workload() { # firefox|ladybird
+browser_workload() { # firefox|ladybird|brave-origin
     # Firefox's first minute on a new profile is busy in its parent process (IndexedDB filled by a DOM worker, the
     # main thread, in bursts 25 and 45 s in: on the XPS 50 to 110% of a CPU against 26% after), so it is measured
     # from 60 s on. Ladybird is steady 10 s after its start; it gets the 24 s of Chromium's workload.
@@ -772,6 +788,8 @@ needs_firefox="firefox"
 workload_firefox() { browser_workload firefox; }
 needs_ladybird="ladybird"
 workload_ladybird() { browser_workload ladybird; }
+needs_brave_origin="brave-origin"
+workload_brave_origin() { browser_workload brave-origin; }
 
 # Three terminals and workspace 1 and 2 in turns, twice a second. Then how long a switch takes to show, by keys: to
 # a neighbouring window and to the other workspace (latency.workspace-switch.*, see switching())
